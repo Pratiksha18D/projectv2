@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Piezo Energy Dashboard - YCCE Nagpur</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js" type="text/javascript"></script>
+
+    <style>
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background-color: #f8fafc; /* Tailwind's slate-50 */
+        }
+        .chart-container { 
+            position: relative; 
+            height: 350px; /* Fixed height for the chart */
+        }
+        #relay-btn { 
+            transition: background-color 0.3s ease, transform 0.1s ease; 
+        }
+        #relay-btn:active { 
+            transform: scale(0.98); 
+        }
+        .log-entry {
+            animation: fadeIn 0.5s ease-in-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body class="min-h-screen">
+
+    <header class="bg-white shadow-md sticky top-0 z-10">
+        <div class="container mx-auto px-6 py-3 flex justify-between items-center">
+            <div class="flex items-center space-x-4">
+                <img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcR5S7MScbG0dbjjVSaU3HkGC_8QIoIp4ZZOzEGBCpGlRXI-B0TIq-1ODec&s=10" alt="YCCE Logo" class="h-12 w-12" onerror="this.src='https://placehold.co/100x100/EBF4FF/1E40AF?text=YCCE';">
+                <div>
+                    <h1 class="text-xl font-bold text-gray-800">Piezoelectric Energy Dashboard</h1>
+                    <p class="text-sm text-gray-500">YCCE, Nagpur - E&TC Dept.</p>
+                </div>
+            </div>
+            <div class="flex items-center space-x-4">
+                <p id="realtime-clock" class="text-sm text-gray-600 font-mono hidden md:block"></p>
+                <span id="mqtt-status" class="text-sm font-semibold text-red-500 flex items-center space-x-2">
+                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="5"></circle></svg>
+                    <span>Disconnected</span>
+                </span>
+            </div>
+        </div>
+    </header>
+
+    <main class="container mx-auto p-6">
+        
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
+            <div class="bg-white p-6 rounded-xl shadow-md flex items-center space-x-4">
+                <div class="bg-blue-100 p-3 rounded-full">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                    </svg>
+                </div>
+                <div>
+                    <h4 class="text-sm font-semibold text-gray-500">Voltage</h4>
+                    <p id="voltage-reading" class="text-3xl font-bold text-gray-800">-- V</p>
+                </div>
+            </div>
+            <div class="bg-white p-6 rounded-xl shadow-md flex items-center space-x-4">
+                <div class="bg-green-100 p-3 rounded-full">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-green-600" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM5 9a1 1 0 000 2h10a1 1 0 100-2H5z" clip-rule="evenodd" />
+                    </svg>
+                </div>
+                <div>
+                    <h4 class="text-sm font-semibold text-gray-500">Current</h4>
+                    <p id="current-reading" class="text-3xl font-bold text-gray-800">-- A</p>
+                </div>
+            </div>
+            <div class="bg-white p-6 rounded-xl shadow-md col-span-1 md:col-span-2 lg:col-span-2">
+                <h4 class="text-sm font-semibold text-gray-500 mb-3">Relay Control</h4>
+                <button id="relay-btn" class="w-full font-bold py-3 px-4 rounded-lg bg-gray-300 text-gray-500" disabled>
+                    CONNECTING...
+                </button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            
+            <div class="lg:col-span-2 space-y-6">
+                <div class="bg-white p-6 rounded-xl shadow-md">
+                    <h3 class="text-lg font-semibold text-gray-800 mb-4">Live Voltage Trend</h3>
+                    <div class="chart-container">
+                        <canvas id="voltageChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="bg-white p-6 rounded-xl shadow-md">
+                    <h3 class="text-lg font-semibold text-gray-800 mb-4">Event Log</h3>
+                    <div id="event-log" class="h-48 overflow-y-auto space-y-2 pr-2">
+                        </div>
+                </div>
+            </div>
+
+            <div class="lg:col-span-1 space-y-6">
+                <div class="bg-white p-6 rounded-xl shadow-md">
+                    <h3 class="text-lg font-semibold text-gray-800 mb-3">About The Project</h3>
+                    <p class="text-gray-600 text-sm text-justify">
+                        This project showcases an innovative approach to sustainable power generation. It harnesses ambient energy from environmental noise and mechanical vibrations using piezoelectric transducers. The captured energy is converted into usable electrical power, which then runs a low-power IoT system. This dashboard provides a real-time interface to monitor the harvested voltage and current, and allows for remote control of connected devices, demonstrating a self-sufficient, battery-less solution for modern IoT applications.
+                    </p>
+                </div>
+                <div class="bg-white p-6 rounded-xl shadow-md">
+                    <h3 class="text-lg font-semibold text-gray-800 mb-4">Group Members</h3>
+                    <ul class="space-y-3">
+                        <li class="flex items-center"><span class="bg-blue-200 text-blue-800 text-sm font-bold w-8 h-8 flex items-center justify-center rounded-full mr-3">HB</span><span class="font-medium text-gray-700">Himanshi Bakde</span></li>
+                        <li class="flex items-center"><span class="bg-green-200 text-green-800 text-sm font-bold w-8 h-8 flex items-center justify-center rounded-full mr-3">PD</span><span class="font-medium text-gray-700">Pratiksha Dighore</span></li>
+                        <li class="flex items-center"><span class="bg-purple-200 text-purple-800 text-sm font-bold w-8 h-8 flex items-center justify-center rounded-full mr-3">NM</span><span class="font-medium text-gray-700">Nikita Mehare</span></li>
+                        <li class="flex items-center"><span class="bg-yellow-200 text-yellow-800 text-sm font-bold w-8 h-8 flex items-center justify-center rounded-full mr-3">RJ</span><span class="font-medium text-gray-700">Rutuja Jadhao</span></li>
+                        <li class="flex items-center"><span class="bg-red-200 text-red-800 text-sm font-bold w-8 h-8 flex items-center justify-center rounded-full mr-3">JP</span><span class="font-medium text-gray-700">Janhvi Parshivnikar</span></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </main>
+    
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            // --- UI Elements ---
+            const clockElement = document.getElementById('realtime-clock');
+            const voltageReadingEl = document.getElementById('voltage-reading');
+            const currentReadingEl = document.getElementById('current-reading');
+            const relayBtn = document.getElementById('relay-btn');
+            const mqttStatusEl = document.getElementById('mqtt-status');
+            const eventLogEl = document.getElementById('event-log');
+            const chartCanvas = document.getElementById('voltageChart').getContext('2d');
+            
+            // --- Real-Time Clock ---
+            function updateClock() {
+                const options = { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' };
+                const formatter = new Intl.DateTimeFormat('en-IN', options);
+                clockElement.textContent = formatter.format(new Date());
+            }
+            updateClock();
+            setInterval(updateClock, 1000);
+
+            // --- Event Logger ---
+            const MAX_LOG_ENTRIES = 15;
+            function addLogMessage(message, type = 'info') {
+                const now = new Date().toLocaleTimeString('en-IN');
+                const logEntry = document.createElement('div');
+                logEntry.className = 'log-entry text-xs flex justify-between items-center bg-slate-50 p-2 rounded';
+                
+                let typeColor = 'text-gray-500';
+                if (type === 'success') typeColor = 'text-green-600';
+                if (type === 'error') typeColor = 'text-red-600';
+                if (type === 'action') typeColor = 'text-blue-600';
+
+                logEntry.innerHTML = `<span class="${typeColor}">${message}</span><span class="text-gray-400 font-mono">${now}</span>`;
+                eventLogEl.prepend(logEntry);
+
+                if (eventLogEl.children.length > MAX_LOG_ENTRIES) {
+                    eventLogEl.lastChild.remove();
+                }
+            }
+            addLogMessage('Dashboard Initialized.');
+
+            // --- Chart.js Logic ---
+            const voltageDataPoints = [];
+            const timeLabels = [];
+            const MAX_DATA_POINTS = 30;
+            const voltageChart = new Chart(chartCanvas, {
+                type: 'line',
+                data: {
+                    labels: timeLabels,
+                    datasets: [{
+                        label: 'Piezo Voltage (V)',
+                        data: voltageDataPoints,
+                        borderColor: 'rgb(59, 130, 246)',
+                        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        tension: 0.4,
+                        fill: true,
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: { ticks: { display: false }, grid: { display: false } },
+                        y: { beginAtZero: true, grid: { color: '#e5e7eb' } }
+                    },
+                    plugins: { legend: { display: false } }
+                }
+            });
+            function addDataToChart(voltage) {
+                if (voltageDataPoints.length >= MAX_DATA_POINTS) { voltageDataPoints.shift(); timeLabels.shift(); }
+                voltageDataPoints.push(voltage); timeLabels.push('');
+                voltageChart.update();
+            }
+
+            // --- MQTT Logic ---
+            const MQTT_BROKER = "469ca625449a40b28d35c6dbec5aaa71.s1.eu.hivemq.cloud";
+            const MQTT_PORT = 8884;
+            const MQTT_USER = "admin";
+            const MQTT_PASS = "Pass@123";
+            const VOLTAGE_TOPIC = "piezo/voltage";
+            const CURRENT_TOPIC = "bulb/current";
+            const RELAY_CONTROL_TOPIC = "relay/control";
+            const RELAY_STATE_TOPIC = "relay/state";
+            
+            const clientId = "WebAppDashboard_" + parseInt(Math.random() * 1000);
+            const mqttClient = new Paho.MQTT.Client(MQTT_BROKER, MQTT_PORT, clientId);
+            
+            mqttClient.onConnectionLost = onConnectionLost;
+            mqttClient.onMessageArrived = onMessageArrived;
+            let relayState = "OFF";
+
+            function connectMQTT() {
+                addLogMessage('Connecting to MQTT broker...');
+                mqttClient.connect({
+                    userName: MQTT_USER, password: MQTT_PASS, useSSL: true, onSuccess: onConnect,
+                    onFailure: (err) => {
+                        console.error("MQTT Connection failed:", err);
+                        addLogMessage('MQTT connection failed. Retrying...', 'error');
+                        setTimeout(connectMQTT, 5000);
+                    }
+                });
+            }
+
+            function onConnect() {
+                console.log("Connected to MQTT Broker!");
+                mqttStatusEl.innerHTML = `<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="5"></circle></svg><span>Connected</span>`;
+                mqttStatusEl.classList.remove('text-red-500');
+                mqttStatusEl.classList.add('text-green-500');
+                addLogMessage('MQTT broker connected successfully.', 'success');
+                
+                mqttClient.subscribe(VOLTAGE_TOPIC);
+                mqttClient.subscribe(CURRENT_TOPIC);
+                mqttClient.subscribe(RELAY_STATE_TOPIC);
+                
+                relayBtn.disabled = false;
+            }
+
+            function onConnectionLost(responseObject) {
+                if (responseObject.errorCode !== 0) {
+                    console.log("Connection lost:", responseObject.errorMessage);
+                    mqttStatusEl.innerHTML = `<svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><circle cx="10" cy="10" r="5"></circle></svg><span>Disconnected</span>`;
+                    mqttStatusEl.classList.remove('text-green-500');
+                    mqttStatusEl.classList.add('text-red-500');
+                    addLogMessage('MQTT connection lost. Reconnecting...', 'error');
+                    
+                    relayBtn.disabled = true;
+                    relayBtn.textContent = 'DISCONNECTED';
+                    relayBtn.classList.add('bg-gray-300', 'text-gray-500');
+                    relayBtn.classList.remove('bg-green-500', 'bg-red-500', 'text-white');
+                    connectMQTT();
+                }
+            }
+
+            function onMessageArrived(message) {
+                const topic = message.destinationName;
+                const payload = message.payloadString;
+
+                if (topic === VOLTAGE_TOPIC) {
+                    voltageReadingEl.textContent = `${parseFloat(payload).toFixed(2)} V`;
+                    addDataToChart(parseFloat(payload));
+                } else if (topic === CURRENT_TOPIC) {
+                    // (THIS IS THE CHANGED LINE)
+                    currentReadingEl.textContent = `${parseFloat(payload).toFixed(4)} A`;
+                } else if (topic === RELAY_STATE_TOPIC) {
+                    const oldState = relayState;
+                    relayState = payload;
+                    if(oldState !== relayState) { // Only log if state changes
+                       addLogMessage(`Relay state updated to ${relayState}.`);
+                    }
+                    updateRelayButton();
+                }
+            }
+
+            function updateRelayButton() {
+                if (relayState === "ON") {
+                    relayBtn.textContent = 'Turn Relay OFF';
+                    relayBtn.classList.remove('bg-gray-300', 'text-gray-500', 'bg-green-500');
+                    relayBtn.classList.add('bg-red-500', 'text-white');
+                } else {
+                    relayBtn.textContent = 'Turn Relay ON';
+                    relayBtn.classList.remove('bg-gray-300', 'text-gray-500', 'bg-red-500');
+                    relayBtn.classList.add('bg-green-500', 'text-white');
+                }
+            }
+
+            relayBtn.addEventListener('click', () => {
+                const command = (relayState === "ON") ? "OFF" : "ON";
+                const message = new Paho.MQTT.Message(command);
+                message.destinationName = RELAY_CONTROL_TOPIC;
+                mqttClient.send(message);
+                addLogMessage(`Sent command to turn relay ${command}.`, 'action');
+            });
+            
+            connectMQTT();
+        });
+    </script>s
+</body>
+</html>
